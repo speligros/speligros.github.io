@@ -5,18 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>MUSE-IMALE Approval (AUTH_ONLY)</title>
+  <title>MUSE-IMALE Approval (AUTH_ONLY / EXECUTE_ONCE)</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <main>
     <h1>MUSE-IMALE · Aprobación Passkey</h1>
-    <p class="warn"><strong>AUTH_ONLY.</strong> Esta página solo produce una firma WebAuthn local. No ejecuta código, no habla con el Mac, no usa red, no guarda datos y no autoriza programación remota. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
+    <p class="warn"><strong>Dos modos distintos:</strong> <code>AUTH_ONLY</code> solo autentica y nunca ejecuta; <code>EXECUTE_ONCE</code> autoriza una única ejecución real en el LAB sintético tras activación local. La página solo produce una firma WebAuthn local: no ejecuta código, no habla con el Mac, no usa red y no guarda datos. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
+    <p id="mode-warning" class="warn" aria-live="assertive" hidden></p>
     <p id="host-status" class="error" hidden></p>
 
     <section>
       <h2>1. Sobre de solicitud</h2>
-      <p>Pega aquí el JSON copiado del Mac: un <code>ApprovalChallengeEnvelope</code> (Approbar tarea) o un <code>EnrollmentRequest</code> (Emparejar Passkey).</p>
+      <p>Pega aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta) o un sobre <code>EXECUTE_ONCE</code> (autoriza una única ejecución LAB).</p>
       <textarea id="request-input" rows="12" spellcheck="false" autocomplete="off" placeholder='{"schema_version":"1.0.0", ...}'></textarea>
       <div class="row">
         <button id="summarize-btn" type="button">Mostrar resumen</button>
