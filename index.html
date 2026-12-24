@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>MUSE-IMALE Approval (AUTH_ONLY)</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main>
+    <h1>MUSE-IMALE · Aprobación Passkey</h1>
+    <p class="warn"><strong>AUTH_ONLY.</strong> Esta página solo produce una firma WebAuthn local. No ejecuta código, no habla con el Mac, no usa red, no guarda datos y no autoriza programación remota. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
+    <p id="host-status" class="error" hidden></p>
+
+    <section>
+      <h2>1. Sobre de solicitud</h2>
+      <p>Pega aquí el JSON copiado del Mac: un <code>ApprovalChallengeEnvelope</code> (Approbar tarea) o un <code>EnrollmentRequest</code> (Emparejar Passkey).</p>
+      <textarea id="request-input" rows="12" spellcheck="false" autocomplete="off" placeholder='{"schema_version":"1.0.0", ...}'></textarea>
+      <div class="row">
+        <button id="summarize-btn" type="button">Mostrar resumen</button>
+        <button id="enroll-btn" type="button">Emparejar Passkey</button>
+        <button id="approve-btn" type="button">Aprobar tarea</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Resumen visible obligatorio</h2>
+      <dl id="summary" aria-live="polite"></dl>
+    </section>
+
+    <section>
+      <h2>3. Resultado para copiar y enviar por el canal habitual</h2>
+      <p>No contiene claves privadas. Cópialo y envíalo al Mac por Muse/Issue privada de datos o archivo local. El Mac lo verificará; no vale como ejecución.</p>
+      <textarea id="output" rows="10" readonly spellcheck="false" placeholder="Aquí aparecerá el JSON de respuesta WebAuthn."></textarea>
+      <div class="row">
+        <button id="copy-btn" type="button">Copiar resultado</button>
+        <button id="clear-btn" type="button">Limpiar</button>
+      </div>
+    </section>
+    <footer>
+      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos, sin fetch, sin almacenamiento.</p>
+    </footer>
+  </main>
+  <script src="./app.js" defer></script>
+</body>
+</html>
