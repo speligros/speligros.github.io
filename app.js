@@ -20,6 +20,7 @@ let pendingReturnInfo = null;
 let lastAssertion = null;
 let lastMuseMessage = "";
 let lastExpiresAt = "";
+let approvalInProgress = false;
 function b64urlToBytes(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("base64url inválido");
   const pad = "=".repeat((4 - (value.length % 4)) % 4);
@@ -39,6 +40,7 @@ function setError(message) {
   if (!el) return;
   if (!message) { el.hidden = true; el.textContent = ""; return; }
   el.hidden = false; el.textContent = message; el.className = "error";
+  const details = $("advanced-details"); if (details) details.open = true;
 }
 function setCopyStatus(message) {
   const el = $("copy-status");
@@ -51,6 +53,7 @@ function setReturnStatus(message, isError) {
   if (!el) return;
   if (!message) { el.hidden = true; el.textContent = ""; return; }
   el.hidden = false; el.textContent = message; el.className = isError ? "error" : "ok";
+  if (isError) { const details = $("advanced-details"); if (details) details.open = true; }
 }
 function setModeWarning(message) {
   const el = $("mode-warning");
@@ -58,13 +61,25 @@ function setModeWarning(message) {
   el.hidden = !message; el.textContent = message || "";
   el.className = message && (message.startsWith("EXECUTE_ONCE") || message.startsWith("PROJECT_PATCH")) ? "warn execute-warn" : "warn";
 }
-function showSummary(entries) {
-  const dl = $("summary"); dl.replaceChildren();
+function renderSummaryList(dl, entries) {
+  if (!dl) return;
+  dl.replaceChildren();
   for (const [k, v] of entries) {
     const dt = document.createElement("dt"); dt.textContent = k;
     const dd = document.createElement("dd"); dd.textContent = typeof v === "string" ? v : JSON.stringify(v);
     dl.append(dt, dd);
   }
+}
+function showSummary(entries) {
+  const details = $("advanced-details");
+  const mode = current && current.kind;
+  const visibleKeys = mode === "project"
+    ? new Set(["Proyecto registrado", "Objetivo solicitado", "Perfil de modelo", "Archivos autorizados", "Duración / caducidad"])
+    : new Set(["Tipo", "Modelo / thinking", "Caduca", "Creado / caduca", "Duración / caducidad"]);
+  const primary = entries.filter(([key]) => visibleKeys.has(key)).map(([key, value]) => [key, key === "Archivos autorizados" && Array.isArray(value) ? `${value.length} archivos` : value]);
+  renderSummaryList($("summary"), primary.length ? primary : entries.slice(0, 1));
+  renderSummaryList($("advanced-summary"), entries);
+  if (details && entries.length > 1 && (!mode || mode !== "project")) details.open = false;
 }
 function disableActions() {
   const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn"), d = $("download-md-btn"), sh = $("share-btn");
@@ -147,6 +162,16 @@ function loadFromFragment() {
     showSummary([["estado", "ENLACE_INVALIDO"]]);
   }
 }
+function validateProjectModelBinding(envelope) {
+  const profileId = envelope.execution_profile;
+  if (profileId === "luna-low" || envelope.model === "openai-codex/gpt-6-luna") throw new Error("LUNA_REMOTE_UNAVAILABLE: este runner no confina openai-codex; no se cambia a otro modelo.");
+  if (profileId === undefined && envelope.model === "opencode-go/deepseek-v4.1-flash" && envelope.thinking === "low") return "deepseek-low";
+  if (typeof profileId !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(profileId)) throw new Error("MODEL_PROFILE_REQUIRED: el sobre no incluye un perfil explícito válido.");
+  if (typeof envelope.model !== "string" || !/^opencode-go\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(envelope.model)) throw new Error("MODEL_PROVIDER_NOT_CONFINABLE: proveedor no autorizado para el runner local.");
+  if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(envelope.thinking)) throw new Error("Thinking no autorizado.");
+  if (profileId === "deepseek-low" && (envelope.model !== "opencode-go/deepseek-v4.1-flash" || envelope.thinking !== "low")) throw new Error("MODEL_PROFILE_BINDING_INVALID: DeepSeek Low no coincide con su identidad fija.");
+  return profileId;
+}
 function parseInput() {
   let parsed;
   try { parsed = JSON.parse($("request-input").value); } catch { throw new Error("JSON inválido: pega el sobre exacto copiado del Mac"); }
@@ -197,7 +222,7 @@ function parseInput() {
     if (!Array.isArray(parsed.test_files) || parsed.test_files.length === 0 || parsed.test_files.length > 12 || !parsed.test_files.every(rel)) throw new Error("Tests fijados inválidos");
     if (!parsed.baseline_hashes || typeof parsed.baseline_hashes !== "object" || Array.isArray(parsed.baseline_hashes) || Object.keys(parsed.baseline_hashes).length !== parsed.allowed_paths.length || !parsed.allowed_paths.every((p) => hex64(parsed.baseline_hashes[p]))) throw new Error("baseline_hashes inválido");
     for (const k of ["spec_sha256", "plan_sha256", "prompt_sha256"]) if (!hex64(parsed[k])) throw new Error("Hash inválido: " + k);
-    if (parsed.model !== "opencode-go/deepseek-v4.1-flash" || parsed.thinking !== "low") throw new Error("Modelo/thinking no autorizados");
+    parsed.execution_profile = validateProjectModelBinding(parsed);
     if (parsed.max_invocations !== 1 || parsed.max_files !== 16 || parsed.max_total_bytes !== 65536 || parsed.timeout_ms !== 150000) throw new Error("Límites PROJECT_PATCH no permitidos");
     if (parsed.local_activation_required !== true || parsed.unattended_allowed !== false) throw new Error("PROJECT_PATCH exige activación local y unattended_allowed=false");
     if (!hex64(parsed.nonce) || /^0+$/.test(parsed.nonce)) throw new Error("Nonce inválido");
@@ -221,15 +246,16 @@ function summarize() {
   clearOutput(); resetAssertion();
   const originOk = window.location.origin === RP_ORIGIN;
   if (!originOk) {
-    current = null; disableActions(); setError(`Origen no permitido: ${window.location.origin}. Debe abrirse exactamente en ${RP_ORIGIN}.`);
+    current = null; disableActions(); $("approve-btn").hidden = true; $("enroll-btn").hidden = true; setError(`Origen no permitido: ${window.location.origin}. Debe abrirse exactamente en ${RP_ORIGIN}.`);
     showSummary([["estado", "ORIGEN_NO_PERMITIDO"]]); return null;
   }
   setError("");
-  try { current = parseInput(); } catch (e) { current = null; disableActions(); setError(e instanceof Error ? e.message : "entrada inválida"); showSummary([["estado", "ENTRADA_INVALIDA"]]); return null; }
+  try { current = parseInput(); } catch (e) { current = null; disableActions(); $("approve-btn").hidden = true; $("enroll-btn").hidden = true; setError(e instanceof Error ? e.message : "entrada inválida"); showSummary([["estado", "ENTRADA_INVALIDA"]]); return null; }
   if (current.kind === "project" && pendingReturnInfo && pendingReturnInfo.envelope_id === current.request.envelope_id) current.returnInfo = pendingReturnInfo;
   else current.returnInfo = null;
   if (current.kind === "enrollment") {
-    $("enroll-btn").disabled = false; $("approve-btn").disabled = true; $("approve-btn").textContent = "Aprobar tarea";
+    $("enroll-btn").hidden = false; $("approve-btn").hidden = true;
+    $("enroll-btn").disabled = false;
     setModeWarning("ENROLLMENT: solo registra una Passkey. No autoriza ninguna ejecución.");
     showSummary([
       ["Tipo", "EMPAREJAR PASSKEY (registro)"], ["request_id", current.request.request_id],
@@ -239,14 +265,15 @@ function summarize() {
     ]);
   } else if (current.kind === "project") {
     const e = current.request;
+    $("enroll-btn").hidden = true; $("approve-btn").hidden = false;
     $("enroll-btn").disabled = true; $("approve-btn").disabled = false;
-    $("approve-btn").textContent = current.returnInfo ? "Aprobar con Face ID y enviar al Mac" : "Aprobar ejecución real en LAB";
-    setModeWarning("PROJECT_PATCH: ESTA FIRMA SÍ AUTORIZA UNA EJECUCIÓN REAL EN EL LAB sobre el proyecto registrado indicado (una sola invocación Pi confinado, tras activación local y verificación del Mac). No autoriza otros proyectos, shell, merge ni FemSorollResolve.");
+    $("approve-btn").textContent = "Aprobar con Face ID";
+    setModeWarning("PROJECT_PATCH · Ejecución real en LAB para una sola tarea de este proyecto; no autoriza shell, merge ni otros proyectos. El Mac verificará WebAuthn y la autorización local.");
     showSummary([
       ["Tipo", "PROYECTO REGISTRADO · EJECUCIÓN REAL EN LAB (PROJECT_PATCH_ONCE)"], ["Proyecto registrado", e.project_alias],
       ["Repo / proyecto", `${e.repo} / ${e.project}`], ["envelope_id", e.envelope_id],
       ["Issue / task / proposal", `${e.issue_number} / ${e.task_id} / ${e.proposal_id}`],
-      ["Objetivo solicitado", e.objective], ["Archivos autorizados", e.allowed_paths],
+      ["Objetivo solicitado", e.objective], ["Perfil de modelo", `${e.execution_profile} · ${e.model} · thinking ${e.thinking}`], ["Archivos autorizados", e.allowed_paths],
       ["Criterios de aceptación", e.acceptance], ["Tests fijados", e.test_files],
       ["Baseline hashes", e.baseline_hashes], ["spec_sha256", e.spec_sha256], ["plan_sha256", e.plan_sha256], ["prompt_sha256", e.prompt_sha256],
       ["Modelo / thinking", `${e.model} / ${e.thinking}`],
@@ -258,6 +285,7 @@ function summarize() {
     ]);
   } else if (current.kind === "execute") {
     const e = current.request;
+    $("enroll-btn").hidden = true; $("approve-btn").hidden = false;
     $("enroll-btn").disabled = true; $("approve-btn").disabled = false; $("approve-btn").textContent = "Aprobar ejecución única";
     setModeWarning("EXECUTE_ONCE: ESTA FIRMA SÍ AUTORIZA UNA EJECUCIÓN REAL EN EL LAB (una sola invocación Pi sobre repo sintético, tras activación local). No autoriza ejecución general, shell, merge ni FemSorollResolve.");
     showSummary([
@@ -274,6 +302,7 @@ function summarize() {
     ]);
   } else {
     const e = current.request;
+    $("enroll-btn").hidden = true; $("approve-btn").hidden = false;
     $("enroll-btn").disabled = true; $("approve-btn").disabled = false; $("approve-btn").textContent = "Aprobar tarea";
     setModeWarning("AUTH_ONLY: solo autenticación. Esta firma NO autoriza ejecución de código ni programación remota.");
     showSummary([
@@ -306,7 +335,7 @@ function buildMuseMessage(assertion, issueNumber) {
 }
 async function enroll() {
   const ctx = summarize(); if (!ctx || ctx.kind !== "enrollment") return;
-  const r = ctx.request; disableActions(); setError("");
+  const r = ctx.request; disableActions(); setError(""); setReturnStatus("Confirma el emparejamiento con Face ID…", false);
   try {
     const publicKey = {
       challenge: b64urlToBytes(r.challenge),
@@ -329,8 +358,8 @@ async function enroll() {
       },
     };
     $("output").value = JSON.stringify(out, null, 2);
-    setError("");
-  } catch (e) { setError(`Emparejamiento fallido: ${e instanceof Error ? e.message : "error"}`); }
+    setError(""); setReturnStatus("Passkey creada. Usa Ver detalles para el fallback manual.", false); $("advanced-details").open = true;
+  } catch (e) { setReturnStatus(""); setError(`Emparejamiento fallido: ${e instanceof Error ? e.message : "error"}`); }
   const btn = $("enroll-btn"); if (btn) btn.disabled = false;
 }
 async function deliverReturn(ctx, assertion) {
@@ -374,8 +403,11 @@ async function deliverReturn(ctx, assertion) {
   }
 }
 async function approve() {
-  const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute" && ctx.kind !== "project")) return;
-  const env = ctx.request; disableActions(); setError("");
+  if (approvalInProgress) return;
+  approvalInProgress = true;
+  const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute" && ctx.kind !== "project")) { approvalInProgress = false; return; }
+  const env = ctx.request; disableActions(); $("cancel-btn").disabled = true; setError("");
+  setReturnStatus("Esperando confirmación en Face ID…", false);
   try {
     if (Date.now() >= Date.parse(env.expires_at)) throw new Error("Sobre caducado: solicita una reemisión");
     const publicKey = {
@@ -408,12 +440,21 @@ async function approve() {
     const shareBtn = $("share-btn");
     if (shareBtn && typeof navigator.share === "function") { shareBtn.disabled = false; shareBtn.hidden = false; }
     setError("");
-    if (ctx.kind === "project" && ctx.returnInfo) await deliverReturn(ctx, out);
+    if (ctx.kind === "project" && ctx.returnInfo) {
+      setReturnStatus("Face ID confirmado. Enviando autorización al Worker HTTPS…", false);
+      await deliverReturn(ctx, out);
+    } else if (ctx.kind === "project") {
+      setReturnStatus("Firma creada; el Mac aún debe verificar WebAuthn. Abre Ver detalles para el envío manual.", false);
+      $("advanced-details").open = true;
+    } else setReturnStatus("");
   } catch (e) {
     resetAssertion();
     setError(`Aprobación fallida: ${e instanceof Error ? e.message : "error"}`);
+  } finally {
+    approvalInProgress = false;
+    $("cancel-btn").disabled = false;
+    const btn = $("approve-btn"); if (btn && current) btn.disabled = false;
   }
-  const btn = $("approve-btn"); if (btn) btn.disabled = false;
 }
 if ($("summarize-btn")) $("summarize-btn").addEventListener("click", () => { summarize(); });
 if ($("enroll-btn")) $("enroll-btn").addEventListener("click", () => { enroll(); });
@@ -469,8 +510,13 @@ if ($("copy-btn")) $("copy-btn").addEventListener("click", async () => {
   const v = $("output").value; if (!v) return;
   try { await navigator.clipboard.writeText(v); setError(""); } catch { $("output").select(); }
 });
-if ($("clear-btn")) $("clear-btn").addEventListener("click", () => {
-  $("request-input").value = ""; $("output").value = ""; current = null; pendingReturnInfo = null; disableActions(); resetAssertion(); setError(""); setModeWarning(""); showSummary([]);
+if ($("cancel-btn")) $("cancel-btn").addEventListener("click", () => {
+  if (approvalInProgress) return;
+  current = null; pendingReturnInfo = null; $("request-input").value = ""; clearOutput();
+  try { history.replaceState(null, "", `${window.location.pathname}${window.location.search}`); } catch { /* no-op */ }
+  disableActions(); resetAssertion(); setError(""); setModeWarning("");
+  $("approve-btn").hidden = true; $("enroll-btn").hidden = true; $("advanced-details").open = false;
+  showSummary([["Estado", "Solicitud cancelada"]]);
 });
 disableActions();
 loadFromFragment();

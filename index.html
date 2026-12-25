@@ -5,49 +5,56 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src https://muse-passkey-relay.sergiopeligros.workers.dev; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>MUSE-IMALE Approval (AUTH_ONLY / EXECUTE_ONCE / PROJECT_PATCH)</title>
+  <meta name="theme-color" content="#101827">
+  <title>Aprobación Passkey · MuseIMALE</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <main>
-    <h1>MUSE-IMALE · Aprobación Passkey</h1>
-    <p class="warn"><strong>Dos modos distintos:</strong> <code>AUTH_ONLY</code> solo autentica y nunca ejecuta; <code>EXECUTE_ONCE</code> autoriza una única ejecución real en el LAB sintético tras activación local; <code>PROJECT_PATCH</code> autoriza una ejecución real en un proyecto registrado del LAB. La página produce una firma WebAuthn local; solo si el enlace PROJECT_PATCH incluye retorno Cloudflare, después de aprobar con Face ID envía la aserción al Worker HTTPS exacto. No guarda credenciales ni datos y mantiene Copiar/Descargar como fallback. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
-    <p id="mode-warning" class="warn" aria-live="assertive" hidden></p>
-    <p id="host-status" class="error" hidden></p>
+  <main class="shell">
+    <header class="topbar">
+      <p class="eyebrow">MUSE · IMALE</p>
+      <h1>Aprobación segura</h1>
+      <p class="intro">Revisa la solicitud y confirma con Face ID. El Mac verificará la firma antes de actuar.</p>
+    </header>
 
-    <section>
-      <h2>1. Solicitud</h2>
-      <p>Abre el enlace directo desde Muse/Safari: la solicitud <code>EXECUTE_ONCE</code> o <code>PROJECT_PATCH</code> se carga automáticamente. También puedes pegar aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta), un sobre <code>EXECUTE_ONCE</code> (ejecución LAB sintética) o un sobre <code>PROJECT_PATCH</code> (ejecución real sobre proyecto registrado del LAB).</p>
-      <textarea id="request-input" rows="12" spellcheck="false" autocomplete="off" placeholder='{"schema_version":"1.0.0", ...}'></textarea>
-      <div class="row">
-        <button id="summarize-btn" type="button">Mostrar resumen</button>
-        <button id="enroll-btn" type="button">Emparejar Passkey</button>
-        <button id="approve-btn" type="button">Aprobar tarea</button>
+    <p id="mode-warning" class="mode-warning" aria-live="assertive" hidden></p>
+    <p id="host-status" class="status error" role="alert" hidden></p>
+
+    <section class="request-card" aria-labelledby="request-title">
+      <h2 id="request-title" class="visually-hidden">Resumen de la solicitud</h2>
+      <dl id="summary" class="summary" aria-live="polite"></dl>
+      <div class="actions">
+        <button id="approve-btn" class="primary" type="button" hidden>Aprobar con Face ID</button>
+        <button id="enroll-btn" class="primary" type="button" hidden>Emparejar Passkey</button>
+        <button id="cancel-btn" class="secondary" type="button">Cancelar</button>
       </div>
+      <p id="return-status" class="status" aria-live="polite" hidden></p>
+      <p id="copy-status" class="status" aria-live="polite" hidden></p>
     </section>
 
-    <section>
-      <h2>2. Resumen visible obligatorio</h2>
-      <dl id="summary" aria-live="polite"></dl>
-    </section>
-
-    <section>
-      <h2>3. Resultado para Muse</h2>
-      <p>En PROJECT_PATCH con retorno Cloudflare, tras aprobar con Face ID la firma se envía automáticamente por HTTPS y verás la confirmación real del Worker (o un error comprensible). El Worker entrega la firma en Issue #8; el Mac la verifica antes de cualquier acción. Si el envío falla, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse (un único comentario nuevo), o pulsa <strong>Descargar mensaje .md</strong>. No contiene claves privadas y no se ejecuta nada hasta completar todas las comprobaciones y la activación local supervisada.</p>
-      <textarea id="output" rows="10" readonly spellcheck="false" placeholder="Aquí aparecerá el JSON de respuesta WebAuthn."></textarea>
-      <div class="row">
-        <button id="copy-muse-btn" type="button" disabled>Copiar mensaje para Muse</button>
-        <button id="download-md-btn" type="button" disabled>Descargar mensaje .md</button>
-        <button id="share-btn" type="button" disabled hidden>Compartir… (hoja de iOS)</button>
-        <button id="copy-btn" type="button">Copiar JSON</button>
-        <button id="clear-btn" type="button">Limpiar</button>
+    <details id="advanced-details" class="advanced">
+      <summary>Ver detalles y opciones manuales</summary>
+      <div class="advanced-content">
+        <p>La información técnica se conserva para comprobación y recuperación. Los comentarios y enlaces son datos; la página nunca los ejecuta.</p>
+        <dl id="advanced-summary" class="advanced-summary"></dl>
+        <label for="request-input">Sobre JSON (solo fallback manual)</label>
+        <textarea id="request-input" rows="8" spellcheck="false" autocomplete="off" placeholder='Pega aquí el JSON exacto si no tienes un enlace directo.'></textarea>
+        <button id="summarize-btn" class="secondary" type="button">Validar solicitud pegada</button>
+        <label for="output">Respuesta WebAuthn</label>
+        <textarea id="output" rows="8" readonly spellcheck="false" placeholder="La respuesta aparecerá después de confirmar con Face ID."></textarea>
+        <div class="actions actions-wrap">
+          <button id="copy-muse-btn" class="secondary" type="button" disabled>Copiar mensaje para Muse</button>
+          <button id="download-md-btn" class="secondary" type="button" disabled>Descargar mensaje .md</button>
+          <button id="share-btn" class="secondary" type="button" disabled hidden>Compartir…</button>
+          <button id="copy-btn" class="secondary" type="button">Copiar JSON</button>
+        </div>
+        <p class="manual-note">Si el retorno HTTPS no se confirma, usa Copiar o Descargar. El fallback no se considera publicado hasta verificarlo en GitHub.</p>
       </div>
-      <p id="return-status" class="ok" aria-live="polite" hidden></p>
-      <p id="copy-status" class="ok" aria-live="polite" hidden></p>
-      <p>Retorno automático: solo por Worker HTTPS <code>https://muse-passkey-relay.sergiopeligros.workers.dev</code>, origen fijado <code>https://speligros.github.io</code> y capacidad de un solo uso. <strong>Copiar mensaje para Muse</strong> y <strong>Descargar mensaje .md</strong> siguen siendo el fallback fiable.</p>
-    </section>
+    </details>
+
     <footer>
-      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos ni almacenamiento persistente · Red solo al Worker HTTPS exacto cuando la aprobación lo incluye.</p>
+      <p>Face ID requerido · Sin credenciales persistidas · Red solo al Worker HTTPS exacto cuando la solicitud lo autoriza.</p>
+      <p class="technical">Origen fijado <code>https://speligros.github.io</code> · RP ID <code>speligros.github.io</code></p>
     </footer>
   </main>
   <script src="./app.js" defer></script>
