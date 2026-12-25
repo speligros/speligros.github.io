@@ -9,9 +9,14 @@ const LINK_MAX_FRAGMENT_CHARS = 8192;
 const LINK_MAX_DECODED_BYTES = 4096;
 const EXECUTE_ONCE_MAX_TTL_MS = 1800000;
 const PROJECT_PATCH_MAX_TTL_MS = 1800000;
+const RETURN_ORIGIN = "https://muse-passkey-relay.sergiopeligros.workers.dev";
+const RETURN_ENDPOINT = `${RETURN_ORIGIN}/v1/return`;
+const RETURN_SCHEMA = "1.0.0";
+const RETURN_TIMEOUT_MS = 15000;
 const COMPACT_ASSERTION_VERSION = "GO14_AUTH_COMPACT_V1";
 const $ = (id) => document.getElementById(id);
-let current = null; // { kind: "enrollment"|"approval"|"execute", request }
+let current = null; // { kind: "enrollment"|"approval"|"execute"|"project", request, returnInfo? }
+let pendingReturnInfo = null;
 let lastAssertion = null;
 let lastMuseMessage = "";
 let lastExpiresAt = "";
@@ -41,6 +46,12 @@ function setCopyStatus(message) {
   if (!message) { el.hidden = true; el.textContent = ""; return; }
   el.hidden = false; el.textContent = message;
 }
+function setReturnStatus(message, isError) {
+  const el = $("return-status");
+  if (!el) return;
+  if (!message) { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false; el.textContent = message; el.className = isError ? "error" : "ok";
+}
 function setModeWarning(message) {
   const el = $("mode-warning");
   if (!el) return;
@@ -65,6 +76,7 @@ function disableActions() {
 }
 function resetAssertion() {
   lastAssertion = null; lastMuseMessage = ""; lastExpiresAt = "";
+  setReturnStatus("");
   const c = $("copy-muse-btn"), d = $("download-md-btn"), sh = $("share-btn");
   if (c) c.disabled = true;
   if (d) d.disabled = true;
@@ -72,39 +84,64 @@ function resetAssertion() {
   setCopyStatus("");
 }
 function clearOutput() { $("output").value = ""; }
-function decodeLinkFragment(hash) {
-  if (typeof hash !== "string" || hash.length === 0) return null;
-  const isProject = hash.startsWith(PROJECT_LINK_PREFIX);
-  if (!hash.startsWith(LINK_PREFIX) && !isProject) throw new Error("Fragmento no reconocido");
-  if (hash.length > LINK_MAX_FRAGMENT_CHARS) throw new Error("Enlace demasiado largo");
-  const prefix = isProject ? PROJECT_LINK_PREFIX : LINK_PREFIX;
-  const payload = hash.slice(prefix.length);
-  if (!/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("Codificación del enlace inválida");
-  const bytes = b64urlToBytes(payload);
-  if (bytes.length === 0 || bytes.length > LINK_MAX_DECODED_BYTES) throw new Error("Tamaño de solicitud del enlace inválido");
+function decodeB64Json(value, maxBytes, label) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error(`Codificación inválida: ${label}`);
+  const bytes = b64urlToBytes(value);
+  if (bytes.length === 0 || bytes.length > maxBytes) throw new Error(`Tamaño inválido: ${label}`);
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw new Error("Texto UTF-8 inválido en el enlace"); }
-  let parsed;
-  try { parsed = JSON.parse(text); } catch { throw new Error("JSON inválido en el enlace"); }
+  catch { throw new Error(`Texto UTF-8 inválido: ${label}`); }
+  try { return JSON.parse(text); } catch { throw new Error(`JSON inválido: ${label}`); }
+}
+function validateReturnInfo(raw, envelope) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Retorno privado inválido");
+  const keys = Object.keys(raw).sort().join(",");
+  if (keys !== "capability,endpoint,envelope_id,expires_at,schema_version,transport") throw new Error("Campos de retorno privado inválidos");
+  if (raw.schema_version !== RETURN_SCHEMA || raw.endpoint !== RETURN_ENDPOINT || raw.transport !== "CLOUDFLARE_RELAY") throw new Error("Destino de retorno HTTPS no permitido");
+  if (raw.envelope_id !== envelope.envelope_id) throw new Error("Retorno privado no ligado a este sobre");
+  if (typeof raw.capability !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(raw.capability)) throw new Error("Capacidad de retorno inválida");
+  const retExpires = Date.parse(raw.expires_at), envExpires = Date.parse(envelope.expires_at);
+  if (!Number.isFinite(retExpires) || !Number.isFinite(envExpires) || retExpires > envExpires || retExpires <= Date.now()) throw new Error("Retorno privado caducado");
+  return { schema_version: raw.schema_version, envelope_id: raw.envelope_id, endpoint: RETURN_ENDPOINT, transport: raw.transport, capability: raw.capability, expires_at: raw.expires_at };
+}
+function decodeLinkFragment(hash) {
+  if (typeof hash !== "string" || hash.length === 0) return null;
+  if (hash.length > LINK_MAX_FRAGMENT_CHARS) throw new Error("Enlace demasiado largo");
+  const parts = hash.split("&");
+  const main = parts[0] || "";
+  const isProject = main.startsWith(PROJECT_LINK_PREFIX);
+  if (!main.startsWith(LINK_PREFIX) && !isProject) throw new Error("Fragmento no reconocido");
+  const prefix = isProject ? PROJECT_LINK_PREFIX : LINK_PREFIX;
+  const parsed = decodeB64Json(main.slice(prefix.length), LINK_MAX_DECODED_BYTES, "solicitud");
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El enlace no contiene un objeto de solicitud");
   if (isProject) {
     if (parsed.protocol_version !== "GO14_PROJECT_PATCH_V1" || parsed.purpose !== "PROJECT_PATCH" || parsed.mode !== "PROJECT_PATCH_ONCE") throw new Error("El enlace solo admite solicitudes PROJECT_PATCH");
-    return parsed;
+  } else {
+    if (parsed.purpose !== "EXECUTE_ONCE" || parsed.mode !== "EXECUTE_ONCE") throw new Error("El enlace solo admite solicitudes EXECUTE_ONCE");
+    if (parts.length > 1) throw new Error("Parámetro extra no permitido en EXECUTE_ONCE");
   }
-  if (parsed.purpose !== "EXECUTE_ONCE" || parsed.mode !== "EXECUTE_ONCE") throw new Error("El enlace solo admite solicitudes EXECUTE_ONCE");
-  return parsed;
+  let returnInfo = null;
+  if (parts.length > 2) throw new Error("Parámetros de enlace no permitidos");
+  if (parts.length === 2) {
+    if (!isProject) throw new Error("Retorno no permitido para este enlace");
+    const extra = parts[1] || "";
+    if (!extra.startsWith("return=")) throw new Error("Parámetro de enlace no permitido");
+    returnInfo = validateReturnInfo(decodeB64Json(extra.slice("return=".length), 1024, "retorno"), parsed);
+  }
+  return { env: parsed, returnInfo };
 }
 function loadFromFragment() {
   const hash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
   if (!hash) return;
   setError("");
   try {
-    const env = decodeLinkFragment(hash);
-    if (!env) return;
-    $("request-input").value = JSON.stringify(env);
+    const decoded = decodeLinkFragment(hash);
+    if (!decoded) return;
+    pendingReturnInfo = decoded.returnInfo;
+    $("request-input").value = JSON.stringify(decoded.env);
     summarize();
   } catch (e) {
+    pendingReturnInfo = null;
     current = null; disableActions(); resetAssertion(); clearOutput();
     setError(e instanceof Error ? e.message : "Enlace inválido");
     showSummary([["estado", "ENLACE_INVALIDO"]]);
@@ -189,6 +226,8 @@ function summarize() {
   }
   setError("");
   try { current = parseInput(); } catch (e) { current = null; disableActions(); setError(e instanceof Error ? e.message : "entrada inválida"); showSummary([["estado", "ENTRADA_INVALIDA"]]); return null; }
+  if (current.kind === "project" && pendingReturnInfo && pendingReturnInfo.envelope_id === current.request.envelope_id) current.returnInfo = pendingReturnInfo;
+  else current.returnInfo = null;
   if (current.kind === "enrollment") {
     $("enroll-btn").disabled = false; $("approve-btn").disabled = true; $("approve-btn").textContent = "Aprobar tarea";
     setModeWarning("ENROLLMENT: solo registra una Passkey. No autoriza ninguna ejecución.");
@@ -200,8 +239,9 @@ function summarize() {
     ]);
   } else if (current.kind === "project") {
     const e = current.request;
-    $("enroll-btn").disabled = true; $("approve-btn").disabled = false; $("approve-btn").textContent = "Aprobar ejecución real en LAB";
-    setModeWarning("PROJECT_PATCH: ESTA FIRMA SÍ AUTORIZA UNA EJECUCIÓN REAL EN EL LAB sobre el proyecto registrado indicado (una sola invocación Pi confinado, tras activación local). No autoriza otros proyectos, shell, merge ni FemSorollResolve.");
+    $("enroll-btn").disabled = true; $("approve-btn").disabled = false;
+    $("approve-btn").textContent = current.returnInfo ? "Aprobar con Face ID y enviar al Mac" : "Aprobar ejecución real en LAB";
+    setModeWarning("PROJECT_PATCH: ESTA FIRMA SÍ AUTORIZA UNA EJECUCIÓN REAL EN EL LAB sobre el proyecto registrado indicado (una sola invocación Pi confinado, tras activación local y verificación del Mac). No autoriza otros proyectos, shell, merge ni FemSorollResolve.");
     showSummary([
       ["Tipo", "PROYECTO REGISTRADO · EJECUCIÓN REAL EN LAB (PROJECT_PATCH_ONCE)"], ["Proyecto registrado", e.project_alias],
       ["Repo / proyecto", `${e.repo} / ${e.project}`], ["envelope_id", e.envelope_id],
@@ -214,6 +254,7 @@ function summarize() {
       ["Duración / caducidad", `${e.created_at} → ${e.expires_at} (máx 30 min)`],
       ["Activación local requerida / unattended", `${e.local_activation_required} / ${e.unattended_allowed}`],
       ["Origen / RP", `${e.origin} / ${e.rp_id}`],
+      ["Retorno de firma", current.returnInfo ? `Automático por Cloudflare HTTPS (${RETURN_ENDPOINT})` : "Manual: Copiar mensaje / Descargar .md / Compartir"],
     ]);
   } else if (current.kind === "execute") {
     const e = current.request;
@@ -292,6 +333,46 @@ async function enroll() {
   } catch (e) { setError(`Emparejamiento fallido: ${e instanceof Error ? e.message : "error"}`); }
   const btn = $("enroll-btn"); if (btn) btn.disabled = false;
 }
+async function deliverReturn(ctx, assertion) {
+  const ret = ctx.returnInfo, env = ctx.request;
+  if (!ret || env.envelope_id !== ret.envelope_id || ret.endpoint !== RETURN_ENDPOINT) return;
+  if (Date.now() >= Date.parse(ret.expires_at)) {
+    setReturnStatus("La ventana de retorno privado caducó. Usa el fallback Copiar mensaje para Muse o solicita reemisión.", true);
+    return;
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => { try { controller.abort(); } catch { /* noop */ } }, RETURN_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch(RETURN_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ schema_version: RETURN_SCHEMA, envelope_id: env.envelope_id, capability: ret.capability, assertion }),
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (res.ok && data && data.ok === true && data.code === "PASSKEY_RETURN_RECEIVED") {
+      setError("");
+      setReturnStatus("El relé confirmó la entrega a Issue #8. El Mac verificará WebAuthn antes de cualquier acción; no se ha ejecutado nada todavía. Mantén Copiar/Descargar como respaldo si lo necesitas.", false);
+      return;
+    }
+    const code = data && typeof data.code === "string" ? data.code : `HTTP_${res.status}`;
+    let msg = `El relé rechazó el retorno (${code}).`;
+    if (code === "REPLAY_BLOCKED") msg = "El relé ya había recibido esta firma; replay bloqueado. Solicita una nueva petición si necesitas reintentar.";
+    else if (code === "RETURN_CAPABILITY_EXPIRED" || code === "EXPIRED") msg = "La ventana de retorno o el sobre caducaron; solicita una reemisión.";
+    else if (code === "RATE_LIMITED") msg = "Demasiados intentos; espera un momento o usa el fallback manual.";
+    else if (code === "LOCAL_ACTIVATION_REQUIRED" || code === "LOCAL_ACTIVATION_EXPIRED" || code === "LOCAL_ACTIVATION_MISMATCH" || code === "LOCAL_ACTIVATION_NOT_CONSUMED") msg = "El Mac rechazó el retorno: falta o no coincide la autorización local de esta tarea. Usa el fallback o solicita una nueva tarea.";
+    else if (code === "ORIGIN_NOT_ALLOWED" || code === "CREDENTIAL_UNKNOWN" || code === "SIGNATURE_VERIFY_FAILED" || code.startsWith("EXPORT_") || code.startsWith("ASSERTION_")) msg = `El Mac rechazó la firma (${code}). No se ha ejecutado nada; usa el fallback Copiar mensaje para Muse o solicita una nueva petición.`;
+    setReturnStatus(`${msg} Fallback disponible: Copiar mensaje para Muse / Descargar .md.`, true);
+  } catch {
+    setReturnStatus("No se pudo contactar con el relé HTTPS. Usa el fallback Copiar mensaje para Muse / Descargar .md; no se ha ejecutado nada.", true);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 async function approve() {
   const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute" && ctx.kind !== "project")) return;
   const env = ctx.request; disableActions(); setError("");
@@ -327,6 +408,7 @@ async function approve() {
     const shareBtn = $("share-btn");
     if (shareBtn && typeof navigator.share === "function") { shareBtn.disabled = false; shareBtn.hidden = false; }
     setError("");
+    if (ctx.kind === "project" && ctx.returnInfo) await deliverReturn(ctx, out);
   } catch (e) {
     resetAssertion();
     setError(`Aprobación fallida: ${e instanceof Error ? e.message : "error"}`);
@@ -388,7 +470,7 @@ if ($("copy-btn")) $("copy-btn").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(v); setError(""); } catch { $("output").select(); }
 });
 if ($("clear-btn")) $("clear-btn").addEventListener("click", () => {
-  $("request-input").value = ""; $("output").value = ""; current = null; disableActions(); resetAssertion(); setError(""); setModeWarning(""); showSummary([]);
+  $("request-input").value = ""; $("output").value = ""; current = null; pendingReturnInfo = null; disableActions(); resetAssertion(); setError(""); setModeWarning(""); showSummary([]);
 });
 disableActions();
 loadFromFragment();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src https://muse-passkey-relay.sergiopeligros.workers.dev; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
   <meta name="referrer" content="no-referrer">
   <title>MUSE-IMALE Approval (AUTH_ONLY / EXECUTE_ONCE / PROJECT_PATCH)</title>
   <link rel="stylesheet" href="./styles.css">
@@ -11,7 +11,7 @@
 <body>
   <main>
     <h1>MUSE-IMALE · Aprobación Passkey</h1>
-    <p class="warn"><strong>Dos modos distintos:</strong> <code>AUTH_ONLY</code> solo autentica y nunca ejecuta; <code>EXECUTE_ONCE</code> autoriza una única ejecución real en el LAB sintético tras activación local. La página solo produce una firma WebAuthn local: no ejecuta código, no habla con el Mac, no usa red y no guarda datos. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
+    <p class="warn"><strong>Dos modos distintos:</strong> <code>AUTH_ONLY</code> solo autentica y nunca ejecuta; <code>EXECUTE_ONCE</code> autoriza una única ejecución real en el LAB sintético tras activación local; <code>PROJECT_PATCH</code> autoriza una ejecución real en un proyecto registrado del LAB. La página produce una firma WebAuthn local; solo si el enlace PROJECT_PATCH incluye retorno Cloudflare, después de aprobar con Face ID envía la aserción al Worker HTTPS exacto. No guarda credenciales ni datos y mantiene Copiar/Descargar como fallback. El Mac verifica la firma con <code>@simplewebauthn/server</code>.</p>
     <p id="mode-warning" class="warn" aria-live="assertive" hidden></p>
     <p id="host-status" class="error" hidden></p>
 
@@ -33,7 +33,7 @@
 
     <section>
       <h2>3. Resultado para Muse</h2>
-      <p>Tras aprobar con Passkey, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse (un único comentario nuevo). También puedes pulsar <strong>Descargar mensaje .md</strong> y pasar el archivo al Mac por AirDrop o Archivos. El resultado JSON compacto queda visible abajo como alternativa técnica. No contiene claves privadas; el Mac verificará la firma usando su sobre privado inmutable y no vale como ejecución hasta la activación local supervisada.</p>
+      <p>En PROJECT_PATCH con retorno Cloudflare, tras aprobar con Face ID la firma se envía automáticamente por HTTPS y verás la confirmación real del Worker (o un error comprensible). El Worker entrega la firma en Issue #8; el Mac la verifica antes de cualquier acción. Si el envío falla, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse (un único comentario nuevo), o pulsa <strong>Descargar mensaje .md</strong>. No contiene claves privadas y no se ejecuta nada hasta completar todas las comprobaciones y la activación local supervisada.</p>
       <textarea id="output" rows="10" readonly spellcheck="false" placeholder="Aquí aparecerá el JSON de respuesta WebAuthn."></textarea>
       <div class="row">
         <button id="copy-muse-btn" type="button" disabled>Copiar mensaje para Muse</button>
@@ -42,11 +42,12 @@
         <button id="copy-btn" type="button">Copiar JSON</button>
         <button id="clear-btn" type="button">Limpiar</button>
       </div>
+      <p id="return-status" class="ok" aria-live="polite" hidden></p>
       <p id="copy-status" class="ok" aria-live="polite" hidden></p>
-      <p>Opcional iOS: <strong>Compartir…</strong> usa la hoja del sistema si Safari la ofrece; no se ha probado integración directa con Muse. <strong>Copiar mensaje para Muse</strong> y <strong>Descargar mensaje .md</strong> siguen siendo el fallback fiable.</p>
+      <p>Retorno automático: solo por Worker HTTPS <code>https://muse-passkey-relay.sergiopeligros.workers.dev</code>, origen fijado <code>https://speligros.github.io</code> y capacidad de un solo uso. <strong>Copiar mensaje para Muse</strong> y <strong>Descargar mensaje .md</strong> siguen siendo el fallback fiable.</p>
     </section>
     <footer>
-      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos, sin red, sin almacenamiento persistente.</p>
+      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos ni almacenamiento persistente · Red solo al Worker HTTPS exacto cuando la aprobación lo incluye.</p>
     </footer>
   </main>
   <script src="./app.js" defer></script>
