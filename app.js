@@ -196,8 +196,8 @@ function summarize() {
   }
   return current;
 }
-function buildMuseMessage(assertion) {
-  const issue = assertion.envelope && Number.isInteger(assertion.envelope.issue_number) ? assertion.envelope.issue_number : 7;
+function buildMuseMessage(assertion, issueNumber) {
+  const issue = Number.isInteger(issueNumber) ? issueNumber : 8;
   const body = JSON.stringify(assertion, null, 2);
   return [
     `Publica exactamente un nuevo comentario en el repositorio privado speligros/MuseIMALEBridge, Issue #${issue}.`,
@@ -269,7 +269,7 @@ async function approve() {
     $("output").value = JSON.stringify(out, null, 2);
     lastAssertion = out;
     lastExpiresAt = env.expires_at;
-    lastMuseMessage = buildMuseMessage(out);
+    lastMuseMessage = buildMuseMessage(out, env.issue_number);
     const copyBtn = $("copy-muse-btn"); if (copyBtn) copyBtn.disabled = false;
     const dlBtn = $("download-md-btn"); if (dlBtn) dlBtn.disabled = false;
     setError("");
