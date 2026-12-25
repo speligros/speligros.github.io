@@ -1,10 +1,16 @@
 "use strict";
-// Página estática WebAuthn AUTH_ONLY (GO-13 FASE A). Sin red, sin fetch, sin almacenamiento,
-// sin dependencias externas. El Mac verifica la firma; esta página no decide permisos.
+// Página estática WebAuthn AUTH_ONLY / EXECUTE_ONCE (GO-13/GO-14).
+// Sin red, sin almacenamiento persistente, sin dependencias externas. El Mac verifica.
 const RP_ID = "speligros.github.io";
 const RP_ORIGIN = "https://speligros.github.io";
+const LINK_PREFIX = "#execute_once=";
+const LINK_MAX_FRAGMENT_CHARS = 8192;
+const LINK_MAX_DECODED_BYTES = 4096;
+const EXECUTE_ONCE_MAX_TTL_MS = 1800000;
 const $ = (id) => document.getElementById(id);
-let current = null; // { kind: "enrollment"|"approval", request }
+let current = null; // { kind: "enrollment"|"approval"|"execute", request }
+let lastAssertion = null;
+let lastMuseMessage = "";
 function b64urlToBytes(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("base64url inválido");
   const pad = "=".repeat((4 - (value.length % 4)) % 4);
@@ -21,6 +27,13 @@ function bytesToB64url(bytes) {
 }
 function setError(message) {
   const el = $("host-status");
+  if (!el) return;
+  if (!message) { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false; el.textContent = message; el.className = "error";
+}
+function setCopyStatus(message) {
+  const el = $("copy-status");
+  if (!el) return;
   if (!message) { el.hidden = true; el.textContent = ""; return; }
   el.hidden = false; el.textContent = message;
 }
@@ -38,8 +51,50 @@ function showSummary(entries) {
     dl.append(dt, dd);
   }
 }
-function disableActions() { $("enroll-btn").disabled = true; $("approve-btn").disabled = true; }
+function disableActions() {
+  const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn");
+  if (e) e.disabled = true;
+  if (a) a.disabled = true;
+  if (c) c.disabled = true;
+}
+function resetAssertion() {
+  lastAssertion = null; lastMuseMessage = "";
+  const c = $("copy-muse-btn"); if (c) c.disabled = true;
+  setCopyStatus("");
+}
 function clearOutput() { $("output").value = ""; }
+function decodeLinkFragment(hash) {
+  if (typeof hash !== "string" || hash.length === 0) return null;
+  if (!hash.startsWith(LINK_PREFIX)) throw new Error("Fragmento no reconocido");
+  if (hash.length > LINK_MAX_FRAGMENT_CHARS) throw new Error("Enlace demasiado largo");
+  const payload = hash.slice(LINK_PREFIX.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("Codificación del enlace inválida");
+  const bytes = b64urlToBytes(payload);
+  if (bytes.length === 0 || bytes.length > LINK_MAX_DECODED_BYTES) throw new Error("Tamaño de solicitud del enlace inválido");
+  let text;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw new Error("Texto UTF-8 inválido en el enlace"); }
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { throw new Error("JSON inválido en el enlace"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El enlace no contiene un objeto de solicitud");
+  if (parsed.purpose !== "EXECUTE_ONCE" || parsed.mode !== "EXECUTE_ONCE") throw new Error("El enlace solo admite solicitudes EXECUTE_ONCE");
+  return parsed;
+}
+function loadFromFragment() {
+  const hash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
+  if (!hash) return;
+  setError("");
+  try {
+    const env = decodeLinkFragment(hash);
+    if (!env) return;
+    $("request-input").value = JSON.stringify(env);
+    summarize();
+  } catch (e) {
+    current = null; disableActions(); resetAssertion(); clearOutput();
+    setError(e instanceof Error ? e.message : "Enlace inválido");
+    showSummary([["estado", "ENLACE_INVALIDO"]]);
+  }
+}
 function parseInput() {
   let parsed;
   try { parsed = JSON.parse($("request-input").value); } catch { throw new Error("JSON inválido: pega el sobre exacto copiado del Mac"); }
@@ -71,7 +126,7 @@ function parseInput() {
     if (typeof parsed.nonce !== "string" || !/^[0-9a-f]{64}$/.test(parsed.nonce) || /^0+$/.test(parsed.nonce)) throw new Error("Nonce inválido");
     if (typeof parsed.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(parsed.challenge)) throw new Error("Challenge inválido");
     const created = Date.parse(parsed.created_at), expires = Date.parse(parsed.expires_at);
-    if (!Number.isFinite(created) || !Number.isFinite(expires) || expires <= created || expires - created > 600000) throw new Error("Vigencia EXECUTE_ONCE inválida (TTL ≤10 min)");
+    if (!Number.isFinite(created) || !Number.isFinite(expires) || expires <= created || expires - created > EXECUTE_ONCE_MAX_TTL_MS) throw new Error("Vigencia EXECUTE_ONCE inválida (TTL ≤30 min supervisado)");
     if (expires <= Date.now()) throw new Error("Sobre EXECUTE_ONCE caducado");
     return { kind: "execute", request: parsed };
   }
@@ -86,7 +141,7 @@ function parseInput() {
   throw new Error("Sobre no reconocido (se espera EnrollmentRequest o ApprovalChallengeEnvelope AUTH_ONLY)");
 }
 function summarize() {
-  clearOutput();
+  clearOutput(); resetAssertion();
   const originOk = window.location.origin === RP_ORIGIN;
   if (!originOk) {
     current = null; disableActions(); setError(`Origen no permitido: ${window.location.origin}. Debe abrirse exactamente en ${RP_ORIGIN}.`);
@@ -136,6 +191,21 @@ function summarize() {
   }
   return current;
 }
+function buildMuseMessage(assertion) {
+  const issue = assertion.envelope && Number.isInteger(assertion.envelope.issue_number) ? assertion.envelope.issue_number : 7;
+  const body = JSON.stringify(assertion, null, 2);
+  return [
+    `Publica exactamente un nuevo comentario en el repositorio privado speligros/MuseIMALEBridge, Issue #${issue}.`,
+    "No edites la Issue, no crees otras Issues y no resumas ni modifiques el contenido.",
+    "El cuerpo del comentario debe contener un único bloque Markdown json con este objeto WebAuthn completo:",
+    "",
+    "```json",
+    body,
+    "```",
+    "",
+    "Devuelve el ID exacto y la URL del comentario publicado.",
+  ].join("\n");
+}
 async function enroll() {
   const ctx = summarize(); if (!ctx || ctx.kind !== "enrollment") return;
   const r = ctx.request; disableActions(); setError("");
@@ -169,12 +239,14 @@ async function approve() {
   const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute")) return;
   const env = ctx.request; disableActions(); setError("");
   try {
+    if (Date.now() >= Date.parse(env.expires_at)) throw new Error("Sobre caducado: solicita una reemisión");
     const publicKey = {
       challenge: b64urlToBytes(env.challenge), rpId: RP_ID,
       timeout: 60000, userVerification: "required", allowCredentials: [],
     };
     const cred = await navigator.credentials.get({ publicKey });
     if (!cred) throw new Error("Sin aserción");
+    if (Date.now() >= Date.parse(env.expires_at)) throw new Error("Sobre caducado durante la firma: solicita una reemisión");
     const response = {
       clientDataJSON: bytesToB64url(cred.response.clientDataJSON),
       authenticatorData: bytesToB64url(cred.response.authenticatorData),
@@ -189,18 +261,40 @@ async function approve() {
       },
     };
     $("output").value = JSON.stringify(out, null, 2);
+    lastAssertion = out;
+    lastMuseMessage = buildMuseMessage(out);
+    const copyBtn = $("copy-muse-btn"); if (copyBtn) copyBtn.disabled = false;
     setError("");
-  } catch (e) { setError(`Aprobación fallida: ${e instanceof Error ? e.message : "error"}`); }
+  } catch (e) {
+    resetAssertion();
+    setError(`Aprobación fallida: ${e instanceof Error ? e.message : "error"}`);
+  }
   const btn = $("approve-btn"); if (btn) btn.disabled = false;
 }
-$("summarize-btn").addEventListener("click", () => { summarize(); });
-$("enroll-btn").addEventListener("click", () => { enroll(); });
-$("approve-btn").addEventListener("click", () => { approve(); });
-$("copy-btn").addEventListener("click", async () => {
+if ($("summarize-btn")) $("summarize-btn").addEventListener("click", () => { summarize(); });
+if ($("enroll-btn")) $("enroll-btn").addEventListener("click", () => { enroll(); });
+if ($("approve-btn")) $("approve-btn").addEventListener("click", () => { approve(); });
+if ($("copy-muse-btn")) $("copy-muse-btn").addEventListener("click", async () => {
+  if (!lastAssertion || !lastMuseMessage) { setError("Primero aprueba con Passkey para generar el mensaje para Muse."); return; }
+  if (Date.now() >= Date.parse(lastAssertion.envelope.expires_at)) {
+    resetAssertion();
+    setError("Sobre caducado: solicita una reemisión antes de copiar el mensaje.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(lastMuseMessage);
+    setError("");
+    setCopyStatus("Mensaje copiado. Pégalo en Muse; el comentario no se considerará publicado hasta verificarlo en GitHub.");
+  } catch {
+    setError("No se pudo copiar automáticamente; selecciona el texto de la salida.");
+  }
+});
+if ($("copy-btn")) $("copy-btn").addEventListener("click", async () => {
   const v = $("output").value; if (!v) return;
   try { await navigator.clipboard.writeText(v); setError(""); } catch { $("output").select(); }
 });
-$("clear-btn").addEventListener("click", () => {
-  $("request-input").value = ""; $("output").value = ""; current = null; disableActions(); setError(""); setModeWarning(""); showSummary([]);
+if ($("clear-btn")) $("clear-btn").addEventListener("click", () => {
+  $("request-input").value = ""; $("output").value = ""; current = null; disableActions(); resetAssertion(); setError(""); setModeWarning(""); showSummary([]);
 });
 disableActions();
+loadFromFragment();

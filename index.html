@@ -16,8 +16,8 @@
     <p id="host-status" class="error" hidden></p>
 
     <section>
-      <h2>1. Sobre de solicitud</h2>
-      <p>Pega aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta) o un sobre <code>EXECUTE_ONCE</code> (autoriza una única ejecución LAB).</p>
+      <h2>1. Solicitud</h2>
+      <p>Abre el enlace directo desde Muse/Safari: la solicitud <code>EXECUTE_ONCE</code> se carga automáticamente. También puedes pegar aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta) o un sobre <code>EXECUTE_ONCE</code> (autoriza una única ejecución LAB).</p>
       <textarea id="request-input" rows="12" spellcheck="false" autocomplete="off" placeholder='{"schema_version":"1.0.0", ...}'></textarea>
       <div class="row">
         <button id="summarize-btn" type="button">Mostrar resumen</button>
@@ -32,16 +32,18 @@
     </section>
 
     <section>
-      <h2>3. Resultado para copiar y enviar por el canal habitual</h2>
-      <p>No contiene claves privadas. Cópialo y envíalo al Mac por Muse/Issue privada de datos o archivo local. El Mac lo verificará; no vale como ejecución.</p>
+      <h2>3. Resultado para Muse</h2>
+      <p>Tras aprobar con Passkey, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse. El resultado JSON también queda visible abajo como alternativa técnica. No contiene claves privadas; el Mac verificará la firma y no vale como ejecución hasta la activación local supervisada.</p>
       <textarea id="output" rows="10" readonly spellcheck="false" placeholder="Aquí aparecerá el JSON de respuesta WebAuthn."></textarea>
       <div class="row">
-        <button id="copy-btn" type="button">Copiar resultado</button>
+        <button id="copy-muse-btn" type="button" disabled>Copiar mensaje para Muse</button>
+        <button id="copy-btn" type="button">Copiar JSON</button>
         <button id="clear-btn" type="button">Limpiar</button>
       </div>
+      <p id="copy-status" class="ok" aria-live="polite" hidden></p>
     </section>
     <footer>
-      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos, sin fetch, sin almacenamiento.</p>
+      <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos, sin red, sin almacenamiento persistente.</p>
     </footer>
   </main>
   <script src="./app.js" defer></script>
