@@ -7,10 +7,12 @@ const LINK_PREFIX = "#execute_once=";
 const LINK_MAX_FRAGMENT_CHARS = 8192;
 const LINK_MAX_DECODED_BYTES = 4096;
 const EXECUTE_ONCE_MAX_TTL_MS = 1800000;
+const COMPACT_ASSERTION_VERSION = "GO14_AUTH_COMPACT_V1";
 const $ = (id) => document.getElementById(id);
 let current = null; // { kind: "enrollment"|"approval"|"execute", request }
 let lastAssertion = null;
 let lastMuseMessage = "";
+let lastExpiresAt = "";
 function b64urlToBytes(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("base64url inválido");
   const pad = "=".repeat((4 - (value.length % 4)) % 4);
@@ -52,14 +54,17 @@ function showSummary(entries) {
   }
 }
 function disableActions() {
-  const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn");
+  const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn"), d = $("download-md-btn");
   if (e) e.disabled = true;
   if (a) a.disabled = true;
   if (c) c.disabled = true;
+  if (d) d.disabled = true;
 }
 function resetAssertion() {
-  lastAssertion = null; lastMuseMessage = "";
-  const c = $("copy-muse-btn"); if (c) c.disabled = true;
+  lastAssertion = null; lastMuseMessage = ""; lastExpiresAt = "";
+  const c = $("copy-muse-btn"), d = $("download-md-btn");
+  if (c) c.disabled = true;
+  if (d) d.disabled = true;
   setCopyStatus("");
 }
 function clearOutput() { $("output").value = ""; }
@@ -197,7 +202,7 @@ function buildMuseMessage(assertion) {
   return [
     `Publica exactamente un nuevo comentario en el repositorio privado speligros/MuseIMALEBridge, Issue #${issue}.`,
     "No edites la Issue, no crees otras Issues y no resumas ni modifiques el contenido.",
-    "El cuerpo del comentario debe contener un único bloque Markdown json con este objeto WebAuthn completo:",
+    "El cuerpo del comentario debe contener un único bloque Markdown json con esta respuesta compacta (sin envelope):",
     "",
     "```json",
     body,
@@ -254,7 +259,8 @@ async function approve() {
     };
     if (cred.response.userHandle) response.userHandle = bytesToB64url(cred.response.userHandle);
     const out = {
-      mode: "AUTHENTICATION", envelope_id: env.envelope_id, envelope: env,
+      compact_version: COMPACT_ASSERTION_VERSION,
+      mode: "AUTHENTICATION", envelope_id: env.envelope_id,
       credential: {
         id: cred.id, rawId: bytesToB64url(cred.rawId), type: cred.type, response,
         clientExtensionResults: typeof cred.getClientExtensionResults === "function" ? cred.getClientExtensionResults() : {},
@@ -262,8 +268,10 @@ async function approve() {
     };
     $("output").value = JSON.stringify(out, null, 2);
     lastAssertion = out;
+    lastExpiresAt = env.expires_at;
     lastMuseMessage = buildMuseMessage(out);
     const copyBtn = $("copy-muse-btn"); if (copyBtn) copyBtn.disabled = false;
+    const dlBtn = $("download-md-btn"); if (dlBtn) dlBtn.disabled = false;
     setError("");
   } catch (e) {
     resetAssertion();
@@ -276,7 +284,7 @@ if ($("enroll-btn")) $("enroll-btn").addEventListener("click", () => { enroll();
 if ($("approve-btn")) $("approve-btn").addEventListener("click", () => { approve(); });
 if ($("copy-muse-btn")) $("copy-muse-btn").addEventListener("click", async () => {
   if (!lastAssertion || !lastMuseMessage) { setError("Primero aprueba con Passkey para generar el mensaje para Muse."); return; }
-  if (Date.now() >= Date.parse(lastAssertion.envelope.expires_at)) {
+  if (!lastExpiresAt || Date.now() >= Date.parse(lastExpiresAt)) {
     resetAssertion();
     setError("Sobre caducado: solicita una reemisión antes de copiar el mensaje.");
     return;
@@ -287,6 +295,26 @@ if ($("copy-muse-btn")) $("copy-muse-btn").addEventListener("click", async () =>
     setCopyStatus("Mensaje copiado. Pégalo en Muse; el comentario no se considerará publicado hasta verificarlo en GitHub.");
   } catch {
     setError("No se pudo copiar automáticamente; selecciona el texto de la salida.");
+  }
+});
+if ($("download-md-btn")) $("download-md-btn").addEventListener("click", () => {
+  if (!lastAssertion || !lastMuseMessage) { setError("Primero aprueba con Passkey para generar el mensaje para Muse."); return; }
+  if (!lastExpiresAt || Date.now() >= Date.parse(lastExpiresAt)) {
+    resetAssertion();
+    setError("Sobre caducado: solicita una reemisión antes de descargar el mensaje.");
+    return;
+  }
+  try {
+    const blob = new Blob([lastMuseMessage + "\n"], { type: "text/markdown;charset=utf-8" });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = href; a.download = "MUSE_G7_MENSAJE_PARA_MUSE.md";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(href); } catch { /* noop */ } }, 1000);
+    setError("");
+    setCopyStatus("Archivo .md descargado. Pásalo al Mac por AirDrop o Archivos y pégalo en Muse; el comentario no se considerará publicado hasta verificarlo en GitHub.");
+  } catch {
+    setError("No se pudo descargar el .md; usa Copiar mensaje para Muse.");
   }
 });
 if ($("copy-btn")) $("copy-btn").addEventListener("click", async () => {

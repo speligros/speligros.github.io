@@ -33,10 +33,11 @@
 
     <section>
       <h2>3. Resultado para Muse</h2>
-      <p>Tras aprobar con Passkey, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse. El resultado JSON también queda visible abajo como alternativa técnica. No contiene claves privadas; el Mac verificará la firma y no vale como ejecución hasta la activación local supervisada.</p>
+      <p>Tras aprobar con Passkey, pulsa <strong>Copiar mensaje para Muse</strong> y pega el mensaje completo en Muse (un único comentario nuevo). También puedes pulsar <strong>Descargar mensaje .md</strong> y pasar el archivo al Mac por AirDrop o Archivos. El resultado JSON compacto queda visible abajo como alternativa técnica. No contiene claves privadas; el Mac verificará la firma usando su sobre privado inmutable y no vale como ejecución hasta la activación local supervisada.</p>
       <textarea id="output" rows="10" readonly spellcheck="false" placeholder="Aquí aparecerá el JSON de respuesta WebAuthn."></textarea>
       <div class="row">
         <button id="copy-muse-btn" type="button" disabled>Copiar mensaje para Muse</button>
+        <button id="download-md-btn" type="button" disabled>Descargar mensaje .md</button>
         <button id="copy-btn" type="button">Copiar JSON</button>
         <button id="clear-btn" type="button">Limpiar</button>
       </div>
