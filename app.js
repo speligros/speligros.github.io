@@ -4,9 +4,11 @@
 const RP_ID = "speligros.github.io";
 const RP_ORIGIN = "https://speligros.github.io";
 const LINK_PREFIX = "#execute_once=";
+const PROJECT_LINK_PREFIX = "#project_patch=";
 const LINK_MAX_FRAGMENT_CHARS = 8192;
 const LINK_MAX_DECODED_BYTES = 4096;
 const EXECUTE_ONCE_MAX_TTL_MS = 1800000;
+const PROJECT_PATCH_MAX_TTL_MS = 1800000;
 const COMPACT_ASSERTION_VERSION = "GO14_AUTH_COMPACT_V1";
 const $ = (id) => document.getElementById(id);
 let current = null; // { kind: "enrollment"|"approval"|"execute", request }
@@ -43,7 +45,7 @@ function setModeWarning(message) {
   const el = $("mode-warning");
   if (!el) return;
   el.hidden = !message; el.textContent = message || "";
-  el.className = message && message.startsWith("EXECUTE_ONCE") ? "warn execute-warn" : "warn";
+  el.className = message && (message.startsWith("EXECUTE_ONCE") || message.startsWith("PROJECT_PATCH")) ? "warn execute-warn" : "warn";
 }
 function showSummary(entries) {
   const dl = $("summary"); dl.replaceChildren();
@@ -54,25 +56,29 @@ function showSummary(entries) {
   }
 }
 function disableActions() {
-  const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn"), d = $("download-md-btn");
+  const e = $("enroll-btn"), a = $("approve-btn"), c = $("copy-muse-btn"), d = $("download-md-btn"), sh = $("share-btn");
   if (e) e.disabled = true;
   if (a) a.disabled = true;
   if (c) c.disabled = true;
   if (d) d.disabled = true;
+  if (sh) sh.disabled = true;
 }
 function resetAssertion() {
   lastAssertion = null; lastMuseMessage = ""; lastExpiresAt = "";
-  const c = $("copy-muse-btn"), d = $("download-md-btn");
+  const c = $("copy-muse-btn"), d = $("download-md-btn"), sh = $("share-btn");
   if (c) c.disabled = true;
   if (d) d.disabled = true;
+  if (sh) sh.disabled = true;
   setCopyStatus("");
 }
 function clearOutput() { $("output").value = ""; }
 function decodeLinkFragment(hash) {
   if (typeof hash !== "string" || hash.length === 0) return null;
-  if (!hash.startsWith(LINK_PREFIX)) throw new Error("Fragmento no reconocido");
+  const isProject = hash.startsWith(PROJECT_LINK_PREFIX);
+  if (!hash.startsWith(LINK_PREFIX) && !isProject) throw new Error("Fragmento no reconocido");
   if (hash.length > LINK_MAX_FRAGMENT_CHARS) throw new Error("Enlace demasiado largo");
-  const payload = hash.slice(LINK_PREFIX.length);
+  const prefix = isProject ? PROJECT_LINK_PREFIX : LINK_PREFIX;
+  const payload = hash.slice(prefix.length);
   if (!/^[A-Za-z0-9_-]+$/.test(payload)) throw new Error("Codificación del enlace inválida");
   const bytes = b64urlToBytes(payload);
   if (bytes.length === 0 || bytes.length > LINK_MAX_DECODED_BYTES) throw new Error("Tamaño de solicitud del enlace inválido");
@@ -82,6 +88,10 @@ function decodeLinkFragment(hash) {
   let parsed;
   try { parsed = JSON.parse(text); } catch { throw new Error("JSON inválido en el enlace"); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("El enlace no contiene un objeto de solicitud");
+  if (isProject) {
+    if (parsed.protocol_version !== "GO14_PROJECT_PATCH_V1" || parsed.purpose !== "PROJECT_PATCH" || parsed.mode !== "PROJECT_PATCH_ONCE") throw new Error("El enlace solo admite solicitudes PROJECT_PATCH");
+    return parsed;
+  }
   if (parsed.purpose !== "EXECUTE_ONCE" || parsed.mode !== "EXECUTE_ONCE") throw new Error("El enlace solo admite solicitudes EXECUTE_ONCE");
   return parsed;
 }
@@ -135,6 +145,31 @@ function parseInput() {
     if (expires <= Date.now()) throw new Error("Sobre EXECUTE_ONCE caducado");
     return { kind: "execute", request: parsed };
   }
+  if (parsed.schema_version === "1.0.0" && parsed.purpose === "PROJECT_PATCH") {
+    const hex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+    const seg = (v) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(v);
+    const rel = (v) => typeof v === "string" && /^(?!\/)(?!.*\.\.)[A-Za-z0-9_$][A-Za-z0-9_$.-]*(?:\/[A-Za-z0-9_$][A-Za-z0-9_$.-]*)*$/.test(v);
+    if (parsed.protocol_version !== "GO14_PROJECT_PATCH_V1" || parsed.mode !== "PROJECT_PATCH_ONCE") throw new Error("Sobre PROJECT_PATCH con protocolo/modo no permitido");
+    if (parsed.repo !== "speligros/MuseIMALEBridge" || parsed.project !== "MuseIMALEBridge") throw new Error("Sobre PROJECT_PATCH con repo/proyecto no permitido");
+    if (parsed.rp_id !== RP_ID || parsed.origin !== RP_ORIGIN) throw new Error("Sobre PROJECT_PATCH con RP/origen no permitido");
+    if (!seg(parsed.project_alias) || !seg(parsed.task_id) || !seg(parsed.proposal_id) || !seg(parsed.envelope_id)) throw new Error("IDs de proyecto inválidos");
+    if (!Number.isInteger(parsed.issue_number) || parsed.issue_number < 7) throw new Error("Issue PROJECT_PATCH inválida (>=7)");
+    if (typeof parsed.objective !== "string" || parsed.objective.trim().length === 0 || parsed.objective.length > 600 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(parsed.objective)) throw new Error("Objetivo PROJECT_PATCH inválido");
+    if (!Array.isArray(parsed.acceptance) || parsed.acceptance.length === 0 || parsed.acceptance.length > 12 || !parsed.acceptance.every((x) => typeof x === "string" && x.trim().length > 0 && x.length <= 400 && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(x))) throw new Error("Criterios de aceptación inválidos");
+    if (!Array.isArray(parsed.allowed_paths) || parsed.allowed_paths.length === 0 || parsed.allowed_paths.length > 16 || !parsed.allowed_paths.every(rel) || new Set(parsed.allowed_paths).size !== parsed.allowed_paths.length) throw new Error("Archivos autorizados inválidos");
+    if (!Array.isArray(parsed.test_files) || parsed.test_files.length === 0 || parsed.test_files.length > 12 || !parsed.test_files.every(rel)) throw new Error("Tests fijados inválidos");
+    if (!parsed.baseline_hashes || typeof parsed.baseline_hashes !== "object" || Array.isArray(parsed.baseline_hashes) || Object.keys(parsed.baseline_hashes).length !== parsed.allowed_paths.length || !parsed.allowed_paths.every((p) => hex64(parsed.baseline_hashes[p]))) throw new Error("baseline_hashes inválido");
+    for (const k of ["spec_sha256", "plan_sha256", "prompt_sha256"]) if (!hex64(parsed[k])) throw new Error("Hash inválido: " + k);
+    if (parsed.model !== "opencode-go/deepseek-v4.1-flash" || parsed.thinking !== "low") throw new Error("Modelo/thinking no autorizados");
+    if (parsed.max_invocations !== 1 || parsed.max_files !== 16 || parsed.max_total_bytes !== 65536 || parsed.timeout_ms !== 150000) throw new Error("Límites PROJECT_PATCH no permitidos");
+    if (parsed.local_activation_required !== true || parsed.unattended_allowed !== false) throw new Error("PROJECT_PATCH exige activación local y unattended_allowed=false");
+    if (!hex64(parsed.nonce) || /^0+$/.test(parsed.nonce)) throw new Error("Nonce inválido");
+    if (typeof parsed.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(parsed.challenge)) throw new Error("Challenge inválido");
+    const created = Date.parse(parsed.created_at), expires = Date.parse(parsed.expires_at);
+    if (!Number.isFinite(created) || !Number.isFinite(expires) || expires <= created || expires - created > PROJECT_PATCH_MAX_TTL_MS) throw new Error("Vigencia PROJECT_PATCH inválida (TTL ≤30 min)");
+    if (expires <= Date.now()) throw new Error("Sobre PROJECT_PATCH caducado");
+    return { kind: "project", request: parsed };
+  }
   if (parsed.schema_version === "1.0.0" && parsed.purpose === "AUTH_ONLY") {
     if (parsed.rp_id !== RP_ID || parsed.origin !== RP_ORIGIN) throw new Error("Sobre con RP/origen no permitido");
     if (parsed.execution_allowed !== false || parsed.remote_execution_allowed !== false || parsed.unattended_allowed !== false) throw new Error("Sobre con flags de ejecución no permitidos");
@@ -162,6 +197,23 @@ function summarize() {
       ["RP ID", current.request.rp.id], ["Origen", current.request.origin],
       ["Usuario", current.request.user.name], ["Credencial detectable", "residentKey=required"], ["UV requerida", "required"],
       ["Caduca", current.request.expires_at], ["Algoritmos", "ES256 (-7), RS256 (-257)"],
+    ]);
+  } else if (current.kind === "project") {
+    const e = current.request;
+    $("enroll-btn").disabled = true; $("approve-btn").disabled = false; $("approve-btn").textContent = "Aprobar ejecución real en LAB";
+    setModeWarning("PROJECT_PATCH: ESTA FIRMA SÍ AUTORIZA UNA EJECUCIÓN REAL EN EL LAB sobre el proyecto registrado indicado (una sola invocación Pi confinado, tras activación local). No autoriza otros proyectos, shell, merge ni FemSorollResolve.");
+    showSummary([
+      ["Tipo", "PROYECTO REGISTRADO · EJECUCIÓN REAL EN LAB (PROJECT_PATCH_ONCE)"], ["Proyecto registrado", e.project_alias],
+      ["Repo / proyecto", `${e.repo} / ${e.project}`], ["envelope_id", e.envelope_id],
+      ["Issue / task / proposal", `${e.issue_number} / ${e.task_id} / ${e.proposal_id}`],
+      ["Objetivo solicitado", e.objective], ["Archivos autorizados", e.allowed_paths],
+      ["Criterios de aceptación", e.acceptance], ["Tests fijados", e.test_files],
+      ["Baseline hashes", e.baseline_hashes], ["spec_sha256", e.spec_sha256], ["plan_sha256", e.plan_sha256], ["prompt_sha256", e.prompt_sha256],
+      ["Modelo / thinking", `${e.model} / ${e.thinking}`],
+      ["Límites", `invocaciones=${e.max_invocations}, archivos<=${e.max_files}, maxTotal=${e.max_total_bytes}B, timeout=${e.timeout_ms}ms`],
+      ["Duración / caducidad", `${e.created_at} → ${e.expires_at} (máx 30 min)`],
+      ["Activación local requerida / unattended", `${e.local_activation_required} / ${e.unattended_allowed}`],
+      ["Origen / RP", `${e.origin} / ${e.rp_id}`],
     ]);
   } else if (current.kind === "execute") {
     const e = current.request;
@@ -241,7 +293,7 @@ async function enroll() {
   const btn = $("enroll-btn"); if (btn) btn.disabled = false;
 }
 async function approve() {
-  const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute")) return;
+  const ctx = summarize(); if (!ctx || (ctx.kind !== "approval" && ctx.kind !== "execute" && ctx.kind !== "project")) return;
   const env = ctx.request; disableActions(); setError("");
   try {
     if (Date.now() >= Date.parse(env.expires_at)) throw new Error("Sobre caducado: solicita una reemisión");
@@ -272,6 +324,8 @@ async function approve() {
     lastMuseMessage = buildMuseMessage(out, env.issue_number);
     const copyBtn = $("copy-muse-btn"); if (copyBtn) copyBtn.disabled = false;
     const dlBtn = $("download-md-btn"); if (dlBtn) dlBtn.disabled = false;
+    const shareBtn = $("share-btn");
+    if (shareBtn && typeof navigator.share === "function") { shareBtn.disabled = false; shareBtn.hidden = false; }
     setError("");
   } catch (e) {
     resetAssertion();
@@ -315,6 +369,18 @@ if ($("download-md-btn")) $("download-md-btn").addEventListener("click", () => {
     setCopyStatus("Archivo .md descargado. Pásalo al Mac por AirDrop o Archivos y pégalo en Muse; el comentario no se considerará publicado hasta verificarlo en GitHub.");
   } catch {
     setError("No se pudo descargar el .md; usa Copiar mensaje para Muse.");
+  }
+});
+if ($("share-btn")) $("share-btn").addEventListener("click", async () => {
+  if (!lastAssertion || !lastMuseMessage) { setError("Primero aprueba con Passkey para generar el mensaje."); return; }
+  if (!lastExpiresAt || Date.now() >= Date.parse(lastExpiresAt)) { resetAssertion(); setError("Sobre caducado: solicita una reemisión antes de compartir el mensaje."); return; }
+  if (typeof navigator.share !== "function") { setError("Este navegador no ofrece compartir del sistema; usa Copiar mensaje para Muse o Descargar .md."); return; }
+  try {
+    await navigator.share({ title: "Aprobación MuseIMALEBridge", text: lastMuseMessage });
+    setCopyStatus("Compartido mediante la hoja del sistema. Si eliges Muse, comprueba que el comentario se ha publicado en la Issue antes de considerarlo enviado.");
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    setError("No se pudo compartir; usa Copiar mensaje para Muse o Descargar .md.");
   }
 });
 if ($("copy-btn")) $("copy-btn").addEventListener("click", async () => {

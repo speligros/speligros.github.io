@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>MUSE-IMALE Approval (AUTH_ONLY / EXECUTE_ONCE)</title>
+  <title>MUSE-IMALE Approval (AUTH_ONLY / EXECUTE_ONCE / PROJECT_PATCH)</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
 
     <section>
       <h2>1. Solicitud</h2>
-      <p>Abre el enlace directo desde Muse/Safari: la solicitud <code>EXECUTE_ONCE</code> se carga automáticamente. También puedes pegar aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta) o un sobre <code>EXECUTE_ONCE</code> (autoriza una única ejecución LAB).</p>
+      <p>Abre el enlace directo desde Muse/Safari: la solicitud <code>EXECUTE_ONCE</code> o <code>PROJECT_PATCH</code> se carga automáticamente. También puedes pegar aquí el JSON copiado del Mac: un <code>EnrollmentRequest</code> (Emparejar Passkey), un sobre <code>AUTH_ONLY</code> (no ejecuta), un sobre <code>EXECUTE_ONCE</code> (ejecución LAB sintética) o un sobre <code>PROJECT_PATCH</code> (ejecución real sobre proyecto registrado del LAB).</p>
       <textarea id="request-input" rows="12" spellcheck="false" autocomplete="off" placeholder='{"schema_version":"1.0.0", ...}'></textarea>
       <div class="row">
         <button id="summarize-btn" type="button">Mostrar resumen</button>
@@ -38,10 +38,12 @@
       <div class="row">
         <button id="copy-muse-btn" type="button" disabled>Copiar mensaje para Muse</button>
         <button id="download-md-btn" type="button" disabled>Descargar mensaje .md</button>
+        <button id="share-btn" type="button" disabled hidden>Compartir… (hoja de iOS)</button>
         <button id="copy-btn" type="button">Copiar JSON</button>
         <button id="clear-btn" type="button">Limpiar</button>
       </div>
       <p id="copy-status" class="ok" aria-live="polite" hidden></p>
+      <p>Opcional iOS: <strong>Compartir…</strong> usa la hoja del sistema si Safari la ofrece; no se ha probado integración directa con Muse. <strong>Copiar mensaje para Muse</strong> y <strong>Descargar mensaje .md</strong> siguen siendo el fallback fiable.</p>
     </section>
     <footer>
       <p>Origen fijado: <code>https://speligros.github.io</code> · RP ID: <code>speligros.github.io</code> · Sin scripts remotos, sin red, sin almacenamiento persistente.</p>
